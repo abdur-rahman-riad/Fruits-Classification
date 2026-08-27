@@ -1,0 +1,1280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fruit Scanner — real-time fruit detection</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.29.0/dist/ort.min.js"
+        onerror="this.onerror=null;var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.29.0/ort.min.js';s.onerror=function(){window.__ortLoadFailed=true;};document.head.appendChild(s);"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Sans+3:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+  :root{
+    /* ---- palette: clean light SaaS ---- */
+    --bg: #FAFAF9;
+    --surface: #FFFFFF;
+    --surface-sunken: #F4F4F3;
+    --border: #E6E5E2;
+    --border-strong: #D5D3CE;
+
+    --text: #1C1B19;
+    --text-2: #5B5952;
+    --text-3: #8B8880;
+
+    --accent: #1E7A4C;       /* deep leaf green — primary */
+    --accent-hover: #176B41;
+    --accent-soft: #E7F4EC;
+    --accent-soft-border: #BFE2CC;
+
+    --danger: #C4432E;
+    --danger-soft: #FBEAE6;
+    --warn: #B4790C;
+    --warn-soft: #FBF1DE;
+
+    /* per-class colors */
+    --apple: #D3492E;
+    --dragon: #C43D82;
+    --malta: #4C8A2E;
+    --guava: #C9860F;
+
+    --radius-sm: 6px;
+    --radius: 10px;
+    --radius-lg: 16px;
+
+    --shadow-sm: 0 1px 2px rgba(28,27,25,0.05);
+    --shadow-md: 0 4px 16px rgba(28,27,25,0.07), 0 1px 3px rgba(28,27,25,0.05);
+    --shadow-lg: 0 12px 32px rgba(28,27,25,0.10), 0 2px 6px rgba(28,27,25,0.05);
+
+    --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-body: 'Source Sans 3', 'Inter', -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', 'SF Mono', ui-monospace, monospace;
+  }
+
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; }
+  body{
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  .wrap{
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 24px 24px 64px;
+  }
+
+  /* ---------- Header ---------- */
+  header{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap: 20px;
+    padding-bottom: 20px;
+    margin-bottom: 24px;
+    flex-wrap: wrap;
+  }
+  .brand{
+    display:flex;
+    align-items:center;
+    gap: 12px;
+  }
+  .brand-mark{
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: var(--accent);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    flex-shrink:0;
+    box-shadow: var(--shadow-sm);
+  }
+  .brand-mark svg{ width:20px; height:20px; }
+  .brand-text h1{
+    margin:0;
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  .brand-text p{
+    margin:0;
+    font-size: 12.5px;
+    color: var(--text-3);
+  }
+
+  .status-pill{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 100px;
+    padding: 7px 14px 7px 11px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .dot{
+    width:7px; height:7px; border-radius:50%;
+    background: var(--text-3);
+    flex-shrink:0;
+    transition: background 0.3s;
+  }
+  .dot.loading{ background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+  .dot.ready{ background: var(--accent); }
+  .dot.error{ background: var(--danger); }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.35;} }
+
+  /* ---------- Legend ---------- */
+  .legend{
+    display:flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .legend-chip{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 100px;
+    padding: 5px 11px 5px 9px;
+  }
+  .legend-swatch{
+    width:8px; height:8px; border-radius:50%;
+    flex-shrink:0;
+  }
+
+  /* ---------- Source tabs ---------- */
+  .tabs{
+    display:flex;
+    gap:2px;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 4px;
+    width: fit-content;
+    margin-bottom: 20px;
+  }
+  .tab-btn{
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    background: transparent;
+    border: none;
+    color: var(--text-3);
+    padding: 9px 18px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+    display:flex;
+    align-items:center;
+    gap: 7px;
+  }
+  .tab-btn svg{ width:15px; height:15px; opacity:0.85; }
+  .tab-btn:hover{ color: var(--text); }
+  .tab-btn.active{
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
+  .tab-btn:focus-visible{ outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ---------- Main grid ---------- */
+  .stage{
+    display:grid;
+    grid-template-columns: 1.55fr 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 900px){
+    .stage{ grid-template-columns: 1fr; }
+  }
+
+  .viewport-card{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: var(--shadow-md);
+  }
+
+  .viewport{
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4/3;
+    background: var(--surface-sunken);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    overflow:hidden;
+  }
+  .viewport video, .viewport img, .viewport canvas.media{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    object-fit: contain;
+  }
+  .viewport canvas.overlay{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    pointer-events:none;
+  }
+
+  .empty-state{
+    text-align:center;
+    color: var(--text-3);
+    font-size: 13.5px;
+    padding: 20px;
+    max-width: 260px;
+    position: relative;
+    z-index: 1;
+  }
+  .empty-state .icon-wrap{
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    margin: 0 auto 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  .empty-state .icon-wrap svg{ width:24px; height:24px; color: var(--text-3); }
+  .empty-state .primary{ color: var(--text-2); font-weight: 600; margin-bottom: 3px; }
+
+  .viewport-controls{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  .btn{
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    padding: 9px 16px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, transform 0.05s, box-shadow 0.15s;
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    box-shadow: var(--shadow-sm);
+  }
+  .btn svg{ width:15px; height:15px; }
+  .btn:hover{ border-color: var(--text-3); background: var(--surface-sunken); }
+  .btn:active{ transform: scale(0.98); }
+  .btn:focus-visible{ outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn:disabled{ opacity:0.45; cursor:not-allowed; }
+  .btn.primary{
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .btn.primary:hover{ background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn.danger{
+    border-color: var(--border-strong);
+    color: var(--danger);
+  }
+  .btn.danger:hover{ background: var(--danger-soft); border-color: var(--danger); }
+
+  .file-input{ display:none; }
+
+  .control-group{
+    display:flex;
+    gap:8px;
+    flex-wrap: wrap;
+    align-items:center;
+  }
+
+  .live-badge{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-2);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    padding: 6px 10px;
+    border-radius: 100px;
+  }
+  .live-badge .rec-dot{
+    width:6px; height:6px; border-radius:50%;
+    background: var(--danger);
+    animation: pulse 1s ease-in-out infinite;
+  }
+
+  .video-scrub{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    width: 100%;
+    padding: 0 18px 14px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-3);
+  }
+  .video-scrub input[type="range"]{
+    flex:1;
+    accent-color: var(--accent);
+  }
+
+  /* ---------- Results panel ---------- */
+  .panel{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 18px;
+    display:flex;
+    flex-direction:column;
+    gap: 16px;
+    min-height: 100%;
+    box-shadow: var(--shadow-md);
+  }
+
+  .panel-head{
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+  }
+  .panel-head h2{
+    margin:0;
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: -0.005em;
+    color: var(--text);
+  }
+  .panel-head .count{
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-3);
+    background: var(--surface-sunken);
+    padding: 3px 9px;
+    border-radius: 100px;
+  }
+
+  .metric-row{
+    display:grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .metric{
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .metric .label{
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-3);
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .metric .value{
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .detections-list{
+    display:flex;
+    flex-direction:column;
+    gap: 8px;
+    max-height: 400px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+  .detections-list::-webkit-scrollbar{ width: 6px; }
+  .detections-list::-webkit-scrollbar-thumb{ background: var(--border-strong); border-radius: 3px; }
+
+  .det-item{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    border-left: 3px solid var(--text-3);
+    transition: border-color 0.15s;
+  }
+  .det-item .det-top{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    margin-bottom:6px;
+  }
+  .det-item .det-name{
+    font-size: 13px;
+    font-weight: 700;
+    font-family: var(--font-display);
+  }
+  .det-item .det-conf{
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .conf-bar-track{
+    height: 5px;
+    border-radius: 3px;
+    background: var(--surface-sunken);
+    overflow: hidden;
+  }
+  .conf-bar-fill{
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.25s ease;
+  }
+
+  .det-empty{
+    font-size: 12.5px;
+    color: var(--text-3);
+    padding: 28px 10px;
+    text-align:center;
+    line-height:1.6;
+  }
+
+  .footnote{
+    font-size: 11.5px;
+    color: var(--text-3);
+    line-height: 1.6;
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+  }
+  .footnote strong{ color: var(--text-2); font-weight: 600; }
+  .footnote a{ color: var(--text-2); }
+
+  .sr-only{
+    position:absolute;
+    width:1px;height:1px;
+    overflow:hidden;
+    clip:rect(0,0,0,0);
+    white-space:nowrap;
+  }
+
+  .toast{
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(0);
+    background: var(--text);
+    border: 1px solid var(--text);
+    color: var(--bg);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 11px 18px;
+    border-radius: 10px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    z-index: 50;
+    max-width: 90vw;
+    text-align:center;
+    box-shadow: var(--shadow-lg);
+  }
+  .toast.show{
+    opacity: 1;
+    transform: translateX(-50%) translateY(-6px);
+  }
+  .toast.error{ background: var(--danger); border-color: var(--danger); color: #fff; }
+
+  @media (prefers-reduced-motion: reduce){
+    .dot.loading{ animation: none; }
+    .live-badge .rec-dot{ animation: none; }
+    .toast{ transition: none; }
+  }
+
+  @media (max-width: 520px){
+    .wrap{ padding: 16px 14px 48px; }
+    header{ align-items:flex-start; }
+    .status-pill{ order: 2; }
+  }
+</style>
+</head>
+<body>
+
+<h2 class="sr-only">Fruit detection app: live camera, image upload, or video upload feed into an in-browser YOLOv11 model, with a results panel listing each detected fruit and its confidence.</h2>
+
+<div class="wrap">
+
+  <header>
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 3C10.5 5 9 6.5 9 9C9 11 10.5 12 12 12C13.5 12 15 11 15 9C15 6.5 13.5 5 12 3Z" fill="white" opacity="0.55"/>
+          <path d="M12 12C7.5 12 5 15 5 18.5C5 20.5 6.5 21.5 8.5 21.5C10 21.5 11 20.5 12 20.5C13 20.5 14 21.5 15.5 21.5C17.5 21.5 19 20.5 19 18.5C19 15 16.5 12 12 12Z" fill="white"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>Fruit Scanner</h1>
+        <p>Detect fruit from a photo, video, or your camera — instantly, on-device</p>
+      </div>
+    </div>
+    <div class="status-pill">
+      <span class="dot loading" id="statusDot"></span>
+      <span id="statusText">Loading model…</span>
+    </div>
+  </header>
+
+  <div class="legend" id="legend"></div>
+
+  <div class="tabs" role="tablist" aria-label="Detection source">
+    <button class="tab-btn active" data-tab="camera" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+      Live camera
+    </button>
+    <button class="tab-btn" data-tab="image" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+      Upload photo
+    </button>
+    <button class="tab-btn" data-tab="video" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+      Upload video
+    </button>
+  </div>
+
+  <div class="stage">
+    <div class="viewport-card">
+      <div class="viewport" id="viewport">
+        <div class="empty-state" id="emptyState">
+          <div class="icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="emptyStateIcon"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          </div>
+          <div class="primary" id="emptyStateText">Start the camera to begin scanning.</div>
+        </div>
+        <video id="cameraFeed" autoplay muted playsinline style="display:none;"></video>
+        <video id="videoFeed" playsinline style="display:none;"></video>
+        <img id="imageFeed" style="display:none;" alt="Uploaded photo for detection">
+        <canvas class="overlay" id="overlay"></canvas>
+      </div>
+
+      <div class="viewport-controls" id="cameraControls">
+        <div class="control-group">
+          <button class="btn primary" id="startCameraBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            Start camera
+          </button>
+          <button class="btn danger" id="stopCameraBtn" style="display:none;">Stop camera</button>
+        </div>
+        <div class="control-group" id="cameraFpsWrap" style="display:none;">
+          <span class="live-badge"><span class="rec-dot"></span><span id="liveFps">— fps</span></span>
+        </div>
+      </div>
+
+      <div class="viewport-controls" id="imageControls" style="display:none;">
+        <div class="control-group">
+          <button class="btn primary" id="chooseImageBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Choose photo
+          </button>
+          <button class="btn" id="clearImageBtn" style="display:none;">Clear</button>
+        </div>
+        <input type="file" id="imageInput" class="file-input" accept="image/*">
+      </div>
+
+      <div class="viewport-controls" id="videoControls" style="display:none;">
+        <div class="control-group">
+          <button class="btn primary" id="chooseVideoBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Choose video
+          </button>
+          <button class="btn" id="playPauseBtn" style="display:none;">Play</button>
+          <button class="btn" id="clearVideoBtn" style="display:none;">Clear</button>
+        </div>
+        <input type="file" id="videoInput" class="file-input" accept="video/*">
+      </div>
+      <div class="video-scrub" id="videoScrubWrap" style="display:none;">
+        <span id="videoTime">0:00</span>
+        <input type="range" id="videoScrub" min="0" max="100" value="0" step="0.1">
+        <span id="videoDuration">0:00</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Detections</h2>
+        <span class="count" id="detCount">0 found</span>
+      </div>
+
+      <div class="metric-row">
+        <div class="metric">
+          <div class="label">Objects</div>
+          <div class="value" id="metricCount">0</div>
+        </div>
+        <div class="metric">
+          <div class="label">Top conf.</div>
+          <div class="value" id="metricTop">—</div>
+        </div>
+        <div class="metric">
+          <div class="label">Infer time</div>
+          <div class="value" id="metricTime">—</div>
+        </div>
+      </div>
+
+      <div class="detections-list" id="detList">
+        <div class="det-empty">No detections yet. Results appear here once the model is running.</div>
+      </div>
+
+      <div class="footnote">
+        <strong>Fruits_YOLOv11_ONNX</strong> · 4 classes · 640×640 input<br>
+        Classes: Apple, Dragon Fruit, Green Malta, Guava<br>
+        Runs via <a href="https://onnxruntime.ai/docs/tutorials/web/" target="_blank" rel="noopener">ONNX Runtime Web</a> (WASM). No data leaves this browser tab.
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---------- Config ----------
+  const MODEL_URL = "Fruits_YOLOv11_ONNX.onnx";
+  const INPUT_SIZE = 640;
+  const CLASS_NAMES = ["Apple", "Dragon_Fruit", "Green_Malta", "Guava"];
+  const CLASS_LABELS = ["Apple", "Dragon fruit", "Green Malta", "Guava"];
+  const CLASS_COLORS = ["#D3492E", "#C43D82", "#4C8A2E", "#C9860F"];
+  const IOU_THRESHOLD = 0.45;
+  const LIVE_INTERVAL_MS = 250; // throttle live camera/video inference
+
+  // ort.env.wasm.wasmPaths is set inside loadModel(), after we've confirmed the
+  // ONNX Runtime script actually loaded — setting it here would throw if the
+  // CDN script tag failed, before we get a chance to show a friendly error.
+
+  // ---------- State ----------
+  let session = null;
+  let modelReady = false;
+  const confThreshold = 0.50; // fixed server/app-side — not user-adjustable
+  let activeTab = "camera";
+
+  let cameraStream = null;
+  let cameraLoopHandle = null;
+  let lastFrameTime = performance.now();
+
+  let videoLoopHandle = null;
+
+  // ---------- DOM ----------
+  const statusDot = document.getElementById("statusDot");
+  const statusText = document.getElementById("statusText");
+  const legend = document.getElementById("legend");
+  const toast = document.getElementById("toast");
+
+  const viewport = document.getElementById("viewport");
+  const emptyState = document.getElementById("emptyState");
+  const emptyStateText = document.getElementById("emptyStateText");
+  const emptyStateIcon = document.getElementById("emptyStateIcon");
+  const overlay = document.getElementById("overlay");
+  const octx = overlay.getContext("2d");
+
+  const cameraFeed = document.getElementById("cameraFeed");
+  const videoFeed = document.getElementById("videoFeed");
+  const imageFeed = document.getElementById("imageFeed");
+
+  const tabBtns = document.querySelectorAll(".tab-btn");
+  const cameraControls = document.getElementById("cameraControls");
+  const imageControls = document.getElementById("imageControls");
+  const videoControls = document.getElementById("videoControls");
+  const videoScrubWrap = document.getElementById("videoScrubWrap");
+
+  const startCameraBtn = document.getElementById("startCameraBtn");
+  const stopCameraBtn = document.getElementById("stopCameraBtn");
+  const cameraFpsWrap = document.getElementById("cameraFpsWrap");
+  const liveFps = document.getElementById("liveFps");
+
+  const chooseImageBtn = document.getElementById("chooseImageBtn");
+  const imageInput = document.getElementById("imageInput");
+  const clearImageBtn = document.getElementById("clearImageBtn");
+
+  const chooseVideoBtn = document.getElementById("chooseVideoBtn");
+  const videoInput = document.getElementById("videoInput");
+  const playPauseBtn = document.getElementById("playPauseBtn");
+  const clearVideoBtn = document.getElementById("clearVideoBtn");
+  const videoScrub = document.getElementById("videoScrub");
+  const videoTime = document.getElementById("videoTime");
+  const videoDuration = document.getElementById("videoDuration");
+
+  const detList = document.getElementById("detList");
+  const detCount = document.getElementById("detCount");
+  const metricCount = document.getElementById("metricCount");
+  const metricTop = document.getElementById("metricTop");
+  const metricTime = document.getElementById("metricTime");
+
+  // ---------- Icons for empty state per tab ----------
+  const ICONS = {
+    camera: '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+    video: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>'
+  };
+
+  // ---------- Legend ----------
+  function buildLegend(){
+    legend.innerHTML = "";
+    CLASS_LABELS.forEach((label, i) => {
+      const chip = document.createElement("div");
+      chip.className = "legend-chip";
+      chip.innerHTML = `<span class="legend-swatch" style="background:${CLASS_COLORS[i]}"></span>${label}`;
+      legend.appendChild(chip);
+    });
+  }
+  buildLegend();
+
+  // ---------- Toast ----------
+  let toastTimer = null;
+  function showToast(msg, isError){
+    toast.textContent = msg;
+    toast.classList.toggle("error", !!isError);
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
+  }
+
+  // ---------- Status ----------
+  function setStatus(state, text){
+    statusDot.className = "dot " + state;
+    statusText.textContent = text;
+  }
+
+  // ---------- Model load ----------
+  async function loadModel(){
+    // Give the CDN <script> tag (and its fallback) a moment to finish loading before we check.
+    let waited = 0;
+    while (typeof ort === "undefined" && waited < 6000){
+      await new Promise(r => setTimeout(r, 150));
+      waited += 150;
+      if (window.__ortLoadFailed) break;
+    }
+    if (typeof ort === "undefined"){
+      setStatus("error", "Runtime failed to load");
+      showToast("ONNX Runtime Web couldn't load from the CDN. Check your internet connection and reload.", true);
+      return;
+    }
+    ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.29.0/dist/";
+    try{
+      setStatus("loading", "Loading model…");
+      session = await ort.InferenceSession.create(MODEL_URL, {
+        executionProviders: ["wasm"],
+        graphOptimizationLevel: "all"
+      });
+      modelReady = true;
+      setStatus("ready", "Model ready");
+      startCameraBtn.disabled = false;
+      chooseImageBtn.disabled = false;
+      chooseVideoBtn.disabled = false;
+    }catch(err){
+      console.error(err);
+      modelReady = false;
+      setStatus("error", "Model failed to load");
+      showToast("Could not load Fruits_YOLOv11_ONNX.onnx — check it's in the same folder as this page.", true);
+    }
+  }
+
+  // ---------- Tabs ----------
+  function setEmptyStateFor(tab){
+    if (tab === "camera") emptyStateText.textContent = "Start the camera to begin scanning.";
+    if (tab === "image") emptyStateText.textContent = "Choose a photo to run detection.";
+    if (tab === "video") emptyStateText.textContent = "Choose a video to run detection.";
+    emptyStateIcon.innerHTML = ICONS[tab];
+  }
+
+  function switchTab(tab){
+    if (tab === activeTab) return;
+
+    // Tear down whichever source was active
+    stopCamera();
+    stopVideoLoop();
+
+    activeTab = tab;
+    tabBtns.forEach(b => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+
+    cameraControls.style.display = tab === "camera" ? "flex" : "none";
+    imageControls.style.display = tab === "image" ? "flex" : "none";
+    videoControls.style.display = tab === "video" ? "flex" : "none";
+    videoScrubWrap.style.display = "none";
+
+    cameraFeed.style.display = "none";
+    videoFeed.style.display = "none";
+    imageFeed.style.display = "none";
+    clearOverlay();
+    resetResults();
+
+    setEmptyStateFor(tab);
+    emptyState.style.display = "block";
+  }
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  // ---------- Canvas sizing ----------
+  function syncOverlaySize(){
+    const rect = viewport.getBoundingClientRect();
+    overlay.width = rect.width;
+    overlay.height = rect.height;
+  }
+  window.addEventListener("resize", () => {
+    if (activeTab === "image" && imageFeed.style.display !== "none") syncOverlaySize();
+  });
+
+  function clearOverlay(){
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+  }
+
+  // ---------- Preprocess ----------
+  // Letterbox source (video/image element) into a 640x640 RGB tensor, NCHW, 0..1
+  const preCanvas = document.createElement("canvas");
+  preCanvas.width = INPUT_SIZE;
+  preCanvas.height = INPUT_SIZE;
+  const preCtx = preCanvas.getContext("2d", { willReadFrequently: true });
+
+  function letterboxParams(srcW, srcH){
+    const scale = Math.min(INPUT_SIZE / srcW, INPUT_SIZE / srcH);
+    const newW = Math.round(srcW * scale);
+    const newH = Math.round(srcH * scale);
+    const padX = Math.floor((INPUT_SIZE - newW) / 2);
+    const padY = Math.floor((INPUT_SIZE - newH) / 2);
+    return { scale, newW, newH, padX, padY };
+  }
+
+  function preprocess(sourceEl, srcW, srcH){
+    const { scale, newW, newH, padX, padY } = letterboxParams(srcW, srcH);
+
+    preCtx.fillStyle = "#727272";
+    preCtx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+    preCtx.drawImage(sourceEl, 0, 0, srcW, srcH, padX, padY, newW, newH);
+
+    const imgData = preCtx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data;
+    const size = INPUT_SIZE * INPUT_SIZE;
+    const float32 = new Float32Array(3 * size);
+
+    // HWC RGBA -> CHW RGB, normalized 0..1
+    for (let i = 0; i < size; i++){
+      const r = imgData[i * 4] / 255;
+      const g = imgData[i * 4 + 1] / 255;
+      const b = imgData[i * 4 + 2] / 255;
+      float32[i] = r;
+      float32[size + i] = g;
+      float32[2 * size + i] = b;
+    }
+
+    return { tensor: new ort.Tensor("float32", float32, [1, 3, INPUT_SIZE, INPUT_SIZE]), letterbox: { scale, padX, padY } };
+  }
+
+  // ---------- Postprocess ----------
+  // output0: [1, 8, 8400] -> 4 box coords (cx,cy,w,h in 640-space) + 4 class scores, per anchor
+  // Verified against Fruits_YOLOv11_ONNX.onnx: output0 [1,8,8400], class scores already
+  // sigmoid-activated (0..1), box coords in absolute 640x640 pixel space, class order
+  // 0:Apple 1:Dragon_Fruit 2:Green_Malta 3:Guava, no built-in NMS.
+  function postprocess(output, letterbox, srcW, srcH){
+    const data = output.data; // Float32Array length 8*8400
+    const numAnchors = output.dims[2]; // 8400
+    const numClasses = CLASS_NAMES.length;
+
+    const candidates = [];
+
+    for (let a = 0; a < numAnchors; a++){
+      let bestClass = -1;
+      let bestScore = -Infinity;
+      for (let c = 0; c < numClasses; c++){
+        const score = data[(4 + c) * numAnchors + a];
+        if (score > bestScore){ bestScore = score; bestClass = c; }
+      }
+      if (bestScore < confThreshold) continue;
+
+      const cx = data[0 * numAnchors + a];
+      const cy = data[1 * numAnchors + a];
+      const w  = data[2 * numAnchors + a];
+      const h  = data[3 * numAnchors + a];
+
+      // Undo letterbox -> original image pixel space
+      const x1 = (cx - w / 2 - letterbox.padX) / letterbox.scale;
+      const y1 = (cy - h / 2 - letterbox.padY) / letterbox.scale;
+      const x2 = (cx + w / 2 - letterbox.padX) / letterbox.scale;
+      const y2 = (cy + h / 2 - letterbox.padY) / letterbox.scale;
+
+      candidates.push({
+        x1: Math.max(0, x1), y1: Math.max(0, y1),
+        x2: Math.min(srcW, x2), y2: Math.min(srcH, y2),
+        score: bestScore, classId: bestClass
+      });
+    }
+
+    return nms(candidates, IOU_THRESHOLD);
+  }
+
+  function iou(a, b){
+    const x1 = Math.max(a.x1, b.x1), y1 = Math.max(a.y1, b.y1);
+    const x2 = Math.min(a.x2, b.x2), y2 = Math.min(a.y2, b.y2);
+    const interW = Math.max(0, x2 - x1), interH = Math.max(0, y2 - y1);
+    const inter = interW * interH;
+    const areaA = (a.x2 - a.x1) * (a.y2 - a.y1);
+    const areaB = (b.x2 - b.x1) * (b.y2 - b.y1);
+    return inter / (areaA + areaB - inter + 1e-6);
+  }
+
+  function nms(boxes, iouThresh){
+    // per-class NMS
+    const byClass = {};
+    boxes.forEach(b => { (byClass[b.classId] = byClass[b.classId] || []).push(b); });
+
+    const kept = [];
+    Object.values(byClass).forEach(list => {
+      list.sort((a, b) => b.score - a.score);
+      const active = [...list];
+      while (active.length){
+        const cur = active.shift();
+        kept.push(cur);
+        for (let i = active.length - 1; i >= 0; i--){
+          if (iou(cur, active[i]) > iouThresh) active.splice(i, 1);
+        }
+      }
+    });
+    return kept.sort((a, b) => b.score - a.score);
+  }
+
+  // ---------- Draw ----------
+  function drawDetections(dets, srcW, srcH){
+    const rect = viewport.getBoundingClientRect();
+    overlay.width = rect.width;
+    overlay.height = rect.height;
+
+    // Map source pixel space -> displayed (object-fit: contain) space
+    const displayScale = Math.min(rect.width / srcW, rect.height / srcH);
+    const dispW = srcW * displayScale;
+    const dispH = srcH * displayScale;
+    const offX = (rect.width - dispW) / 2;
+    const offY = (rect.height - dispH) / 2;
+
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    octx.lineWidth = 2.5;
+    octx.font = "600 12px 'IBM Plex Mono', monospace";
+    octx.textBaseline = "bottom";
+
+    dets.forEach(d => {
+      const color = CLASS_COLORS[d.classId];
+      const x = offX + d.x1 * displayScale;
+      const y = offY + d.y1 * displayScale;
+      const w = (d.x2 - d.x1) * displayScale;
+      const h = (d.y2 - d.y1) * displayScale;
+
+      // rounded-rect box
+      octx.strokeStyle = color;
+      octx.beginPath();
+      const r = Math.min(8, w * 0.15, h * 0.15);
+      octx.moveTo(x + r, y);
+      octx.arcTo(x + w, y, x + w, y + h, r);
+      octx.arcTo(x + w, y + h, x, y + h, r);
+      octx.arcTo(x, y + h, x, y, r);
+      octx.arcTo(x, y, x + w, y, r);
+      octx.closePath();
+      octx.stroke();
+
+      const label = `${CLASS_LABELS[d.classId]}  ${(d.score * 100).toFixed(0)}%`;
+      const textW = octx.measureText(label).width;
+      const labelY = Math.max(0, y - 24);
+      octx.fillStyle = color;
+      octx.beginPath();
+      octx.moveTo(x + 6, labelY);
+      octx.arcTo(x + textW + 16, labelY, x + textW + 16, labelY + 22, 5);
+      octx.arcTo(x + textW + 16, labelY + 22, x, labelY + 22, 5);
+      octx.arcTo(x, labelY + 22, x, labelY, 5);
+      octx.arcTo(x, labelY, x + textW + 16, labelY, 5);
+      octx.closePath();
+      octx.fill();
+      octx.fillStyle = "#ffffff";
+      octx.fillText(label, x + 8, labelY + 17);
+    });
+  }
+
+  // ---------- Results panel ----------
+  function resetResults(){
+    detList.innerHTML = `<div class="det-empty">No detections yet. Results appear here once the model is running.</div>`;
+    detCount.textContent = "0 found";
+    metricCount.textContent = "0";
+    metricTop.textContent = "—";
+    metricTime.textContent = "—";
+  }
+
+  function updateResults(dets, inferMs){
+    detCount.textContent = `${dets.length} found`;
+    metricCount.textContent = String(dets.length);
+    metricTop.textContent = dets.length ? `${(dets[0].score * 100).toFixed(0)}%` : "—";
+    metricTime.textContent = `${inferMs.toFixed(0)} ms`;
+
+    if (!dets.length){
+      detList.innerHTML = `<div class="det-empty">Nothing detected above the current threshold. Try lowering it, or reposition the fruit.</div>`;
+      return;
+    }
+
+    detList.innerHTML = "";
+    dets.forEach(d => {
+      const color = CLASS_COLORS[d.classId];
+      const pct = (d.score * 100).toFixed(1);
+      const item = document.createElement("div");
+      item.className = "det-item";
+      item.style.borderLeftColor = color;
+      item.innerHTML = `
+        <div class="det-top">
+          <span class="det-name" style="color:${color}">${CLASS_LABELS[d.classId]}</span>
+          <span class="det-conf">${pct}%</span>
+        </div>
+        <div class="conf-bar-track">
+          <div class="conf-bar-fill" style="width:${pct}%; background:${color}"></div>
+        </div>
+      `;
+      detList.appendChild(item);
+    });
+  }
+
+  // ---------- Inference wrapper ----------
+  async function runInference(sourceEl, srcW, srcH){
+    const { tensor, letterbox } = preprocess(sourceEl, srcW, srcH);
+    const t0 = performance.now();
+    const results = await session.run({ images: tensor });
+    const t1 = performance.now();
+    const output = results[Object.keys(results)[0]];
+    const dets = postprocess(output, letterbox, srcW, srcH);
+    return { dets, inferMs: t1 - t0 };
+  }
+
+  // ---------- Camera ----------
+  startCameraBtn.addEventListener("click", startCamera);
+  stopCameraBtn.addEventListener("click", stopCamera);
+
+  async function startCamera(){
+    if (!modelReady){ showToast("Model still loading — try again in a moment.", true); return; }
+    try{
+      cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    }catch(err){
+      try{
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }catch(err2){
+        showToast("Couldn't access the camera. Check permissions and try again.", true);
+        return;
+      }
+    }
+    cameraFeed.srcObject = cameraStream;
+    await cameraFeed.play();
+    cameraFeed.style.display = "block";
+    emptyState.style.display = "none";
+    startCameraBtn.style.display = "none";
+    stopCameraBtn.style.display = "inline-flex";
+    cameraFpsWrap.style.display = "flex";
+
+    cameraLoopHandle = requestAnimationFrame(cameraLoop);
+  }
+
+  function stopCamera(){
+    if (cameraLoopHandle) cancelAnimationFrame(cameraLoopHandle);
+    cameraLoopHandle = null;
+    if (cameraStream){
+      cameraStream.getTracks().forEach(t => t.stop());
+      cameraStream = null;
+    }
+    cameraFeed.style.display = "none";
+    startCameraBtn.style.display = "inline-flex";
+    stopCameraBtn.style.display = "none";
+    cameraFpsWrap.style.display = "none";
+    clearOverlay();
+    if (activeTab === "camera"){
+      emptyState.style.display = "block";
+      setEmptyStateFor("camera");
+    }
+  }
+
+  let lastLiveRun = 0;
+  async function cameraLoop(now){
+    if (!cameraStream) return;
+    if (now - lastLiveRun >= LIVE_INTERVAL_MS && cameraFeed.videoWidth > 0){
+      lastLiveRun = now;
+      const w = cameraFeed.videoWidth, h = cameraFeed.videoHeight;
+      try{
+        const { dets, inferMs } = await runInference(cameraFeed, w, h);
+        drawDetections(dets, w, h);
+        updateResults(dets, inferMs);
+        const fps = 1000 / Math.max(1, now - lastFrameTime);
+        liveFps.textContent = `${fps.toFixed(1)} fps`;
+      }catch(err){
+        console.error(err);
+      }
+      lastFrameTime = now;
+    }
+    cameraLoopHandle = requestAnimationFrame(cameraLoop);
+  }
+
+  // ---------- Image upload ----------
+  chooseImageBtn.addEventListener("click", () => imageInput.click());
+  clearImageBtn.addEventListener("click", clearImage);
+
+  imageInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!modelReady){ showToast("Model still loading — try again in a moment.", true); return; }
+
+    const url = URL.createObjectURL(file);
+    imageFeed.onload = async () => {
+      imageFeed.style.display = "block";
+      emptyState.style.display = "none";
+      clearImageBtn.style.display = "inline-flex";
+      const w = imageFeed.naturalWidth, h = imageFeed.naturalHeight;
+      try{
+        const { dets, inferMs } = await runInference(imageFeed, w, h);
+        drawDetections(dets, w, h);
+        updateResults(dets, inferMs);
+      }catch(err){
+        console.error(err);
+        showToast("Detection failed on this image.", true);
+      }
+    };
+    imageFeed.src = url;
+  });
+
+  function clearImage(){
+    imageFeed.src = "";
+    imageFeed.style.display = "none";
+    clearImageBtn.style.display = "none";
+    imageInput.value = "";
+    clearOverlay();
+    resetResults();
+    emptyState.style.display = "block";
+    setEmptyStateFor("image");
+  }
+
+  // ---------- Video upload ----------
+  chooseVideoBtn.addEventListener("click", () => videoInput.click());
+  clearVideoBtn.addEventListener("click", clearVideo);
+  playPauseBtn.addEventListener("click", toggleVideoPlay);
+
+  videoInput.addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!modelReady){ showToast("Model still loading — try again in a moment.", true); return; }
+
+    const url = URL.createObjectURL(file);
+    videoFeed.src = url;
+    videoFeed.onloadedmetadata = () => {
+      videoFeed.style.display = "block";
+      emptyState.style.display = "none";
+      playPauseBtn.style.display = "inline-flex";
+      clearVideoBtn.style.display = "inline-flex";
+      videoScrubWrap.style.display = "flex";
+      videoScrub.max = videoFeed.duration;
+      videoDuration.textContent = formatTime(videoFeed.duration);
+      syncOverlaySize();
+    };
+  });
+
+  function formatTime(s){
+    if (!isFinite(s)) return "0:00";
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60);
+    return `${m}:${sec.toString().padStart(2, "0")}`;
+  }
+
+  function toggleVideoPlay(){
+    if (videoFeed.paused){
+      videoFeed.play();
+      playPauseBtn.textContent = "Pause";
+      videoLoopHandle = requestAnimationFrame(videoLoop);
+    }else{
+      videoFeed.pause();
+      playPauseBtn.textContent = "Play";
+    }
+  }
+
+  videoFeed.addEventListener("ended", () => {
+    playPauseBtn.textContent = "Play";
+  });
+
+  videoFeed.addEventListener("timeupdate", () => {
+    if (!videoScrub.matches(":active")) videoScrub.value = videoFeed.currentTime;
+    videoTime.textContent = formatTime(videoFeed.currentTime);
+  });
+
+  videoScrub.addEventListener("input", () => {
+    videoFeed.currentTime = parseFloat(videoScrub.value);
+  });
+
+  let lastVideoRun = 0;
+  async function videoLoop(now){
+    if (videoFeed.paused || videoFeed.ended) return;
+    if (now - lastVideoRun >= LIVE_INTERVAL_MS && videoFeed.videoWidth > 0){
+      lastVideoRun = now;
+      const w = videoFeed.videoWidth, h = videoFeed.videoHeight;
+      try{
+        const { dets, inferMs } = await runInference(videoFeed, w, h);
+        drawDetections(dets, w, h);
+        updateResults(dets, inferMs);
+      }catch(err){
+        console.error(err);
+      }
+    }
+    videoLoopHandle = requestAnimationFrame(videoLoop);
+  }
+
+  function stopVideoLoop(){
+    if (videoLoopHandle) cancelAnimationFrame(videoLoopHandle);
+    videoLoopHandle = null;
+    if (!videoFeed.paused) videoFeed.pause();
+    playPauseBtn.textContent = "Play";
+  }
+
+  function clearVideo(){
+    stopVideoLoop();
+    videoFeed.src = "";
+    videoFeed.style.display = "none";
+    playPauseBtn.style.display = "none";
+    clearVideoBtn.style.display = "none";
+    videoScrubWrap.style.display = "none";
+    videoInput.value = "";
+    clearOverlay();
+    resetResults();
+    emptyState.style.display = "block";
+    setEmptyStateFor("video");
+  }
+
+  // ---------- Init ----------
+  startCameraBtn.disabled = true;
+  chooseImageBtn.disabled = true;
+  chooseVideoBtn.disabled = true;
+  loadModel();
+
+})();
+</script>
+</body>
+</html>
